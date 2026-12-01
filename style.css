@@ -420,7 +420,7 @@ button, input, textarea, select {
 }
 
 /* ─── Inputs ──────────────────────────────────────────── */
-input[type="text"], input[type="date"], input[type="password"], textarea {
+input[type="text"], input[type="date"], textarea {
   display: block;
   width: 100%;
   min-height: 44px;
@@ -538,6 +538,80 @@ dialog.fp-dialog.small { width: min(380px, calc(100vw - 24px)); }
   color: var(--danger-text);
   font-size: 13px;
   font-weight: 500;
+}
+
+/* ─── 비밀번호 다이얼패드 ─────────────────────────────── */
+dialog.fp-dialog.fp-pin { width: min(320px, calc(100vw - 24px)); }
+.fp-pin .caption { text-align: center; word-break: keep-all; }
+
+.pin-dots {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  margin: 6px 0 18px 0;
+}
+.pin-dots span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  transition: background 120ms ease, border-color 120ms ease, transform 160ms ease;
+}
+.pin-dots span.on { background: var(--accent); border-color: var(--accent); }
+.pin-dots span.pop { animation: fp-pin-pop 200ms ease; }
+.pin-dots.is-success span { transform: scale(1.3); }
+@keyframes fp-pin-pop {
+  50% { transform: scale(1.5); }
+}
+
+.pin-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  outline: none;
+}
+.pin-key {
+  height: 60px;
+  padding: 0;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  /* 연타 시 iOS 확대·글자 선택·길게 눌러 뜨는 메뉴 방지 */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  /* 손을 뗄 때는 부드럽게 돌아온다 */
+  transition: background 220ms ease, color 220ms ease, border-color 220ms ease, transform 160ms ease;
+}
+/* 터치 기기에서 hover 스타일이 눌린 것처럼 남지 않게 */
+@media (hover: hover) {
+  .pin-key:hover { background: var(--surface-2); border-color: var(--border-strong); }
+}
+.pin-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 누르는 순간은 전환 없이 바로 */
+.pin-key:active,
+.pin-key.is-pressed {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+  transform: scale(0.94);
+  transition-duration: 0ms;
+}
+
+/* 가로로 눕힌 휴대폰처럼 높이가 낮은 화면 */
+@media (max-height: 560px) {
+  dialog.fp-dialog.fp-pin { padding: 12px; }
+  .pin-dots { margin: 2px 0 10px 0; }
+  .pin-pad { gap: 6px; }
+  .pin-key { height: 42px; font-size: 20px; }
+  .fp-pin .fp-dialog-foot { display: none; }  /* 닫기는 우상단 X 로 */
 }
 
 /* ─── Toast ───────────────────────────────────────────── */
@@ -1036,5 +1110,5 @@ dialog.lightbox img {
 
 @media (prefers-reduced-motion: reduce) {
   .drawer, .drawer-scrim { transition: none; }
-  #map.is-adding::after, .fp-active-host { animation: none; }
+  #map.is-adding::after, .fp-active-host, .pin-dots span.pop { animation: none; }
 }

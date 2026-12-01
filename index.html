@@ -205,29 +205,35 @@
     </footer>
   </dialog>
 
-  <!-- 비밀번호 모달 (활동 사용자 전환 시) -->
-  <dialog id="dialog-password" class="fp-dialog small">
-    <form id="form-password" method="dialog">
-      <header class="fp-dialog-head">
-        <h2 id="password-title">비밀번호</h2>
-        <button type="button" class="x" data-close="dialog-password" aria-label="닫기">×</button>
-      </header>
-      <p id="password-msg" class="caption"></p>
-      <input
-        type="password"
-        name="password"
-        autocomplete="off"
-        inputmode="numeric"
-        pattern="[0-9]*"
-        placeholder="숫자 4자리"
-        required
-      />
-      <div class="error-msg" id="password-error" hidden></div>
-      <footer class="fp-dialog-foot">
-        <button type="button" class="btn" data-close="dialog-password">취소</button>
-        <button type="submit" class="btn primary">확인</button>
-      </footer>
-    </form>
+  <!-- 비밀번호 다이얼패드 (활동 사용자 전환 시) -->
+  <dialog id="dialog-password" class="fp-dialog fp-pin" aria-labelledby="password-title">
+    <header class="fp-dialog-head">
+      <h2 id="password-title">비밀번호</h2>
+      <button type="button" class="x" data-close="dialog-password" aria-label="닫기">×</button>
+    </header>
+    <p id="password-msg" class="caption"></p>
+    <div id="pin-dots" class="pin-dots" aria-hidden="true">
+      <span></span><span></span><span></span><span></span>
+    </div>
+    <!-- autofocus: 열릴 때 닫기 버튼에 포커스 링이 뜨지 않게, 패드 전체에 포커스를 둔다 -->
+    <div class="pin-pad" role="group" aria-label="다이얼패드" tabindex="-1" autofocus>
+      <button type="button" class="pin-key" data-key="1">1</button>
+      <button type="button" class="pin-key" data-key="2">2</button>
+      <button type="button" class="pin-key" data-key="3">3</button>
+      <button type="button" class="pin-key" data-key="4">4</button>
+      <button type="button" class="pin-key" data-key="5">5</button>
+      <button type="button" class="pin-key" data-key="6">6</button>
+      <button type="button" class="pin-key" data-key="7">7</button>
+      <button type="button" class="pin-key" data-key="8">8</button>
+      <button type="button" class="pin-key" data-key="9">9</button>
+      <button type="button" class="pin-key" data-key="*">*</button>
+      <button type="button" class="pin-key" data-key="0">0</button>
+      <button type="button" class="pin-key" data-key="#">#</button>
+    </div>
+    <div class="error-msg" id="password-error" role="alert" hidden></div>
+    <footer class="fp-dialog-foot">
+      <button type="button" class="btn block" data-close="dialog-password">취소</button>
+    </footer>
   </dialog>
 
   <!-- 마커 선택 모달 ('내 마커 바꾸기' 버튼으로만 열림) -->

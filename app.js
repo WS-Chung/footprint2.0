@@ -57,10 +57,20 @@
       ]
   ).filter((m) => m && m.file);
 
-  // 활동 사용자 전환 시 요구할 비밀번호 (간단한 흥미 요소 — 보안 목적 아님)
-  const USER_PASSWORDS = {
-    "운석": "0329",
-    "혜민": "0906",
+  // ── 사용자 비밀번호 (다이얼패드) ─────────────────────
+  // 평문은 코드에 두지 않고 사용자별 솔트 + PBKDF2-SHA256 해시만 둔다 (바꾸는 방법은 CLAUDE.md 참고).
+  // 소스 보기만으로 알아내기 어렵게 하는 최소한의 장치일 뿐이다. 4자리라 스크립트로 전부 대입하면 풀린다.
+  const PIN_LENGTH = 4;
+  const PIN_ITERATIONS = 200000;
+  const USER_PIN_HASHES = {
+    "운석": {
+      salt: "7c55ca9756102feed7ba2df8c002e710",
+      hash: "6699038ac20e08d224e594e81bc6b728ad026a9048708cfb0aaa23113218bac0",
+    },
+    "혜민": {
+      salt: "28fe4ab74e9cf7e714e0a06ca2ddf55f",
+      hash: "1c21645fb73e6be2999561fae2eee0c77fb9366e42b08d9a76d9b48184a289d1",
+    },
   };
 
   const state = {
@@ -1099,57 +1109,158 @@
   });
 
   // ── 좌측 메뉴 이벤트 ────────────────────────────────
-  // 라디오를 클릭해도 곧장 사용자가 바뀌지 않고 비밀번호 모달이 뜬다.
+  // 라디오를 클릭해도 곧장 사용자가 바뀌지 않고 다이얼패드가 뜬다.
   // 통과해야만 state.user 가 갱신됨.
-  let pendingUserSelection = null;
-
-  function promptForUser(targetUser) {
-    if (!targetUser || !(targetUser in USER_PASSWORDS)) return;
-    pendingUserSelection = targetUser;
-    $("#password-msg").textContent =
-      `'${targetUser}' 으로 활동하려면 비밀번호를 입력해 주세요.`;
-    $("#password-error").hidden = true;
-    const form = $("#form-password");
-    form.reset();
-    openDialog("dialog-password");
-    setTimeout(() => form.querySelector("input[name='password']").focus(), 80);
-  }
-
   document.querySelectorAll("input[name='user']").forEach((r) => {
     r.addEventListener("change", (e) => {
       const target = e.currentTarget.value;
       if (target === state.user) return;       // 이미 해당 사용자면 아무 동작 X
-      promptForUser(target);
+      openPinPad(target);
     });
   });
 
-  $("#form-password").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const pw = e.currentTarget.password.value;
-    const target = pendingUserSelection;
-    if (target && USER_PASSWORDS[target] === pw) {
-      state.user = target;
-      pendingUserSelection = null;
-      refreshMarkerLabels();           // 인증됐으니 장소 이름 툴팁을 켠다 (열려 있던 팝업은 아래 renderActiveUserUI 가 내용 갱신)
-      closeDialog("dialog-password");
-      renderUserBadge();
-      renderActiveUserUI();
-      showToast(`${target} 으로 전환됐어요`);
-      // 팝업 없이 가장 최근 마커를 적용 — 다른 기기에서 바꿨을 수 있으니 DB 값으로 조용히 맞춤
-      loadUserMarkers().then((changed) => {
-        if (changed) refreshMarkerIcons();
-      });
-    } else {
-      $("#password-error").textContent = "비밀번호가 올바르지 않아요.";
-      $("#password-error").hidden = false;
-      e.currentTarget.password.select();
-      // UI 변동 없음 — 라디오는 그대로(상태와 어긋난 상태) 두고 close 시 복원
+  // ── 비밀번호 다이얼패드 ──────────────────────────────
+  // 아무 키나 계속 누를 수 있고, 마지막 4자리가 선택한 사용자의 비밀번호와 일치하는 순간 통과한다.
+  // 틀려도 오류를 띄우거나 지우지 않고 계속 입력받는다.
+  const pinDialog = $("#dialog-password");
+  const pinDots = $("#pin-dots");
+  const pinKeys = new Map(                       // 키 문자 → 버튼
+    Array.from(pinDialog.querySelectorAll(".pin-key"), (b) => [b.dataset.key, b]),
+  );
+  // 열려 있는 동안의 입력 상태 { user, digits }. 닫히거나 통과하면 null —
+  // 뒤늦게 도착한 해시 계산 결과는 객체가 다르므로 무시된다.
+  let pinAttempt = null;
+
+  const hexToBytes = (hex) =>
+    Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16));
+  const bytesToHex = (buf) =>
+    Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+
+  async function verifyPin(user, pin) {
+    const { salt, hash } = USER_PIN_HASHES[user];
+    const key = await crypto.subtle.importKey(
+      "raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"],
+    );
+    const bits = await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt: hexToBytes(salt), iterations: PIN_ITERATIONS },
+      key, 256,
+    );
+    return bytesToHex(bits) === hash;
+  }
+
+  function showPinError(msg) {
+    const el = $("#password-error");
+    el.textContent = msg || "";
+    el.hidden = !msg;
+  }
+
+  // 점 4개: 입력한 만큼 채우고, 4개를 넘기면 가득 찬 채로 마지막 점만 반응
+  function paintPinDots(count) {
+    Array.from(pinDots.children).forEach((dot, i) => {
+      dot.classList.toggle("on", i < count);
+      dot.classList.remove("pop");
+    });
+    const last = pinDots.children[count - 1];
+    if (last) {
+      void last.offsetWidth;                     // 같은 애니메이션을 다시 재생하기 위한 리플로우
+      last.classList.add("pop");
     }
+  }
+
+  // 눌림 표시. iOS Safari 는 :active 가 안정적으로 보이지 않아 클래스로 직접 준다.
+  // 누르고 있는 동안은 유지하고, 짧게 톡 쳐도 보이도록 떼고 나서 잠깐 남긴다.
+  function holdKey(btn) {
+    clearTimeout(btn._pressTimer);
+    btn.classList.add("is-pressed");
+  }
+  function releaseKey(btn) {
+    clearTimeout(btn._pressTimer);
+    btn._pressTimer = setTimeout(() => btn.classList.remove("is-pressed"), 160);
+  }
+  function flashKey(btn) {
+    holdKey(btn);
+    releaseKey(btn);
+  }
+
+  function openPinPad(user) {
+    if (!(user in USER_PIN_HASHES)) return;
+    pinAttempt = { user, digits: "" };
+    $("#password-msg").textContent = `'${user}' 으로 활동하려면 비밀번호를 눌러 주세요.`;
+    pinDots.classList.remove("is-success");
+    paintPinDots(0);
+    // Web Crypto 는 HTTPS 또는 localhost 에서만 동작한다
+    showPinError(window.crypto && crypto.subtle
+      ? ""
+      : "보안 연결(HTTPS 또는 localhost)에서만 인증할 수 있어요.");
+    openDialog("dialog-password");
+  }
+
+  async function pressPinKey(key) {
+    const attempt = pinAttempt;
+    if (!attempt) return;
+    attempt.digits = (attempt.digits + key).slice(-PIN_LENGTH);
+    paintPinDots(attempt.digits.length);
+    if (attempt.digits.length < PIN_LENGTH) return;
+
+    let ok = false;
+    try {
+      ok = await verifyPin(attempt.user, attempt.digits);
+    } catch (err) {
+      console.error(err);
+      showPinError("이 브라우저에서는 인증할 수 없어요. HTTPS 주소로 접속해 주세요.");
+      return;
+    }
+    // 불일치, 또는 그사이 닫혔거나 이미 통과한 뒤면 무시.
+    // close 이벤트는 늦게 도착할 수 있어서 dialog.open 도 직접 확인한다.
+    if (!ok || pinAttempt !== attempt || !pinDialog.open) return;
+    pinAttempt = null;
+    completeLogin(attempt.user);
+  }
+
+  function completeLogin(user) {
+    pinDots.classList.add("is-success");
+    state.user = user;
+    refreshMarkerLabels();             // 인증됐으니 장소 이름 툴팁을 켠다 (열려 있던 팝업은 아래 renderActiveUserUI 가 내용 갱신)
+    renderUserBadge();
+    renderActiveUserUI();
+    showToast(`${user} 으로 전환됐어요`);
+    // 통과 표시를 잠깐 보여 준 뒤 닫는다 (그사이 다시 열렸으면 그대로 둔다)
+    setTimeout(() => {
+      if (!pinAttempt) closeDialog("dialog-password");
+    }, 320);
+    // 팝업 없이 가장 최근 마커를 적용 — 다른 기기에서 바꿨을 수 있으니 DB 값으로 조용히 맞춤
+    loadUserMarkers().then((changed) => {
+      if (changed) refreshMarkerIcons();
+    });
+  }
+
+  pinKeys.forEach((btn, key) => {
+    btn.addEventListener("pointerdown", () => holdKey(btn));    // 손이 닿는 즉시 반응
+    ["pointerup", "pointercancel", "pointerleave"].forEach((type) => {
+      btn.addEventListener(type, () => {
+        if (btn.classList.contains("is-pressed")) releaseKey(btn);
+      });
+    });
+    btn.addEventListener("click", () => {
+      flashKey(btn);                                            // 키보드로 누른 경우 포함
+      pressPinKey(key);
+    });
   });
 
-  // 비밀번호 모달이 어떤 경로(취소/X/Esc)로든 닫히면 라디오를 state.user 에 다시 맞춘다
-  document.getElementById("dialog-password").addEventListener("close", () => {
-    pendingUserSelection = null;
+  // PC 에서는 실제 키보드(0-9, *, #)로도 입력할 수 있다
+  pinDialog.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const btn = pinKeys.get(e.key);
+    if (!btn) return;
+    e.preventDefault();
+    flashKey(btn);
+    pressPinKey(e.key);
+  });
+
+  // 다이얼패드가 어떤 경로(취소/X/Esc)로든 닫히면 입력을 버리고 라디오를 state.user 에 다시 맞춘다
+  pinDialog.addEventListener("close", () => {
+    if (pinDialog.open) return;                  // close 이벤트가 오기 전에 다시 열린 경우
+    pinAttempt = null;
     renderActiveUserUI();
   });
 
