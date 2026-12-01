@@ -59,17 +59,18 @@
 
   // ── 사용자 비밀번호 (다이얼패드) ─────────────────────
   // 평문은 코드에 두지 않고 사용자별 솔트 + PBKDF2-SHA256 해시만 둔다 (바꾸는 방법은 CLAUDE.md 참고).
-  // 소스 보기만으로 알아내기 어렵게 하는 최소한의 장치일 뿐이다. 4자리라 스크립트로 전부 대입하면 풀린다.
-  const PIN_LENGTH = 4;
-  const PIN_ITERATIONS = 200000;
+  // 비밀번호의 길이도 코드에 두지 않는다 — 최근 입력 PIN_BUFFER 개 안의 모든 길이를 해시와 대조한다.
+  // 소스 보기만으로 알아내기 어렵게 하는 최소한의 장치일 뿐이라, 숫자 비밀번호는 스크립트로 대입하면 풀린다.
+  const PIN_BUFFER = 12;             // 기억하는 최근 입력 수 (비밀번호 길이의 상한일 뿐)
+  const PIN_ITERATIONS = 20000;      // 키를 누를 때마다 최대 PIN_BUFFER 번 계산하므로 1회 비용은 낮게 둔다
   const USER_PIN_HASHES = {
     "운석": {
-      salt: "7c55ca9756102feed7ba2df8c002e710",
-      hash: "6699038ac20e08d224e594e81bc6b728ad026a9048708cfb0aaa23113218bac0",
+      salt: "2f435205e6ce2b547e4d708c92cc9325",
+      hash: "6e3a7c03a50001d659c1903d7230baa40f31d1805c986972727f019a27f65ca4",
     },
     "혜민": {
-      salt: "28fe4ab74e9cf7e714e0a06ca2ddf55f",
-      hash: "1c21645fb73e6be2999561fae2eee0c77fb9366e42b08d9a76d9b48184a289d1",
+      salt: "ddf00d6ae9ba5f8cf9c7ed12d91a3faf",
+      hash: "aebb20bffc9af544ba971ffbcad178a162c1686eb9d70d8b3c3499b9f4cf5760",
     },
   };
 
@@ -446,7 +447,7 @@
       return `<div class="fp-popup fp-popup-locked">
         <div class="place">사용자 인증이 필요해요</div>
         <p class="locked-msg">사용자 인증을 해야 장소 내용을 볼 수 있어요.</p>
-        <p class="locked-hint">왼쪽 위 메뉴 버튼에서 사용자를 선택하고 비밀번호 4자리를 입력해 주세요.</p>
+        <p class="locked-hint">왼쪽 위 메뉴 버튼에서 사용자를 선택하고 비밀번호를 입력해 주세요.</p>
       </div>`;
     }
     const isWs = row.user_name === "운석";
@@ -1120,10 +1121,10 @@
   });
 
   // ── 비밀번호 다이얼패드 ──────────────────────────────
-  // 아무 키나 계속 누를 수 있고, 마지막 4자리가 선택한 사용자의 비밀번호와 일치하는 순간 통과한다.
-  // 틀려도 오류를 띄우거나 지우지 않고 계속 입력받는다.
+  // 입력 수 제한 없이 아무 키나 계속 누를 수 있고, 마지막에 누른 번호들이 선택한 사용자의
+  // 비밀번호와 일치하는 순간 통과한다. 틀려도 오류를 띄우거나 지우지 않고 X 로 닫을 때까지 계속 입력받는다.
+  // 비밀번호가 몇 자리인지 짐작할 수 있는 표시(입력 점, 자릿수 문구 등)는 화면에 두지 않는다.
   const pinDialog = $("#dialog-password");
-  const pinDots = $("#pin-dots");
   const pinKeys = new Map(                       // 키 문자 → 버튼
     Array.from(pinDialog.querySelectorAll(".pin-key"), (b) => [b.dataset.key, b]),
   );
@@ -1136,35 +1137,31 @@
   const bytesToHex = (buf) =>
     Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 
-  async function verifyPin(user, pin) {
-    const { salt, hash } = USER_PIN_HASHES[user];
+  async function pbkdf2Hex(text, salt) {
     const key = await crypto.subtle.importKey(
-      "raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"],
+      "raw", new TextEncoder().encode(text), "PBKDF2", false, ["deriveBits"],
     );
     const bits = await crypto.subtle.deriveBits(
-      { name: "PBKDF2", hash: "SHA-256", salt: hexToBytes(salt), iterations: PIN_ITERATIONS },
+      { name: "PBKDF2", hash: "SHA-256", salt, iterations: PIN_ITERATIONS },
       key, 256,
     );
-    return bytesToHex(bits) === hash;
+    return bytesToHex(bits);
+  }
+
+  // 길이를 모르는 채로 대조한다: 방금 누른 키로 끝나는 모든 길이의 뒷부분 중 하나라도 맞으면 통과
+  async function verifyPin(user, digits) {
+    const { salt, hash } = USER_PIN_HASHES[user];
+    const saltBytes = hexToBytes(salt);
+    const hashes = await Promise.all(
+      Array.from(digits, (_, i) => pbkdf2Hex(digits.slice(i), saltBytes)),
+    );
+    return hashes.includes(hash);
   }
 
   function showPinError(msg) {
     const el = $("#password-error");
     el.textContent = msg || "";
     el.hidden = !msg;
-  }
-
-  // 점 4개: 입력한 만큼 채우고, 4개를 넘기면 가득 찬 채로 마지막 점만 반응
-  function paintPinDots(count) {
-    Array.from(pinDots.children).forEach((dot, i) => {
-      dot.classList.toggle("on", i < count);
-      dot.classList.remove("pop");
-    });
-    const last = pinDots.children[count - 1];
-    if (last) {
-      void last.offsetWidth;                     // 같은 애니메이션을 다시 재생하기 위한 리플로우
-      last.classList.add("pop");
-    }
   }
 
   // 눌림 표시. iOS Safari 는 :active 가 안정적으로 보이지 않아 클래스로 직접 준다.
@@ -1186,8 +1183,6 @@
     if (!(user in USER_PIN_HASHES)) return;
     pinAttempt = { user, digits: "" };
     $("#password-msg").textContent = `'${user}' 으로 활동하려면 비밀번호를 눌러 주세요.`;
-    pinDots.classList.remove("is-success");
-    paintPinDots(0);
     // Web Crypto 는 HTTPS 또는 localhost 에서만 동작한다
     showPinError(window.crypto && crypto.subtle
       ? ""
@@ -1198,9 +1193,7 @@
   async function pressPinKey(key) {
     const attempt = pinAttempt;
     if (!attempt) return;
-    attempt.digits = (attempt.digits + key).slice(-PIN_LENGTH);
-    paintPinDots(attempt.digits.length);
-    if (attempt.digits.length < PIN_LENGTH) return;
+    attempt.digits = (attempt.digits + key).slice(-PIN_BUFFER);   // 입력은 무제한, 오래된 것만 버린다
 
     let ok = false;
     try {
@@ -1218,13 +1211,12 @@
   }
 
   function completeLogin(user) {
-    pinDots.classList.add("is-success");
     state.user = user;
     refreshMarkerLabels();             // 인증됐으니 장소 이름 툴팁을 켠다 (열려 있던 팝업은 아래 renderActiveUserUI 가 내용 갱신)
     renderUserBadge();
     renderActiveUserUI();
     showToast(`${user} 으로 전환됐어요`);
-    // 통과 표시를 잠깐 보여 준 뒤 닫는다 (그사이 다시 열렸으면 그대로 둔다)
+    // 마지막 키의 눌림이 보이도록 잠깐 뒤에 닫는다 (그사이 다시 열렸으면 그대로 둔다)
     setTimeout(() => {
       if (!pinAttempt) closeDialog("dialog-password");
     }, 320);

@@ -68,15 +68,17 @@ ES 모듈이 아니라 `<script>` 태그 순서에 의존한다:
 
 ### 사용자 / 권한 모델
 
-- 사용자 전환은 라디오 선택 → **다이얼패드**(`#dialog-password`, 배열 `123 / 456 / 789 / *0#`). 아무 키나 계속 누를 수 있고 **마지막 4자리**가 선택한 사용자의 비밀번호와 일치하는 순간 통과한다. 틀려도 오류를 띄우거나 입력을 지우지 않는다. PC에서는 키보드(0-9, `*`, `#`)로도 입력된다. 입력 상태는 `pinAttempt` 객체이며 닫히거나 통과하면 `null`이다. 늦게 도착한 해시 계산 결과는 객체 비교와 `dialog.open` 확인으로 버린다(`close` 이벤트는 늦게 올 수 있다).
-- **평문 비밀번호는 코드·문서·커밋 메시지에 적지 않는다.** `USER_PIN_HASHES`에 사용자별 솔트 + PBKDF2-SHA256(`PIN_ITERATIONS` = 200000) 해시만 둔다. 비밀번호를 바꿀 때는 아래 명령의 출력(솔트, 해시)으로 해당 사용자 값을 교체한다. 반복 횟수를 바꾸면 두 사용자 해시를 모두 다시 만들어야 한다.
+- 사용자 전환은 라디오 선택 → **다이얼패드**(`#dialog-password`, 배열 `123 / 456 / 789 / *0#`). 입력 수 제한 없이 아무 키나 계속 누를 수 있고, **마지막에 누른 번호들이** 선택한 사용자의 비밀번호와 일치하는 순간 통과한다. 틀려도 오류를 띄우거나 입력을 지우지 않으며, X / 취소 / ESC로 닫기 전까지 계속 받는다.
+- **비밀번호가 몇 자리인지는 어디에도 드러내지 않는다**(화면의 입력 점·안내 문구, 코드 상수·주석, README, 커밋 메시지). 그래서 `verifyPin`은 최근 입력 `PIN_BUFFER`개 안의 **모든 길이의 뒷부분**을 해시와 대조한다. 비밀번호는 `PIN_BUFFER`개 이하면 어떤 길이든 코드 수정 없이 쓸 수 있다. 키를 한 번 누를 때 최대 `PIN_BUFFER`번 해시를 계산하므로 `PIN_ITERATIONS`를 낮게 잡았다. 둘 중 하나를 올리면 휴대폰에서 반응이 느려진다.
+- PC에서는 키보드(0-9, `*`, `#`)로도 입력된다. 입력 상태는 `pinAttempt` 객체이며 닫히거나 통과하면 `null`이다. 늦게 도착한 해시 계산 결과는 객체 비교와 `dialog.open` 확인으로 버린다(`close` 이벤트는 늦게 올 수 있다).
+- **평문 비밀번호는 코드·문서·커밋 메시지에 적지 않는다.** `USER_PIN_HASHES`에 사용자별 솔트 + PBKDF2-SHA256(`PIN_ITERATIONS` = 20000) 해시만 둔다. 비밀번호를 바꿀 때는 아래 명령의 출력(솔트, 해시)으로 해당 사용자 값을 교체한다. 반복 횟수를 바꾸면 두 사용자 해시를 모두 다시 만들어야 한다.
   ```
-  node -e "const c=require('crypto'),s=c.randomBytes(16);console.log(s.toString('hex'),c.pbkdf2Sync(process.argv[1],s,200000,32,'sha256').toString('hex'))" 새비밀번호
+  node -e "const c=require('crypto'),s=c.randomBytes(16);console.log(s.toString('hex'),c.pbkdf2Sync(process.argv[1],s,20000,32,'sha256').toString('hex'))" 새비밀번호
   ```
 - 인증은 Web Crypto(`crypto.subtle`)를 쓰므로 **HTTPS 또는 localhost**에서만 동작한다. LAN IP의 `http://`로 휴대폰 테스트를 하면 인증되지 않고 안내 문구가 뜬다.
 - "본인 발자국만 수정·삭제"는 `row.user_name === state.user` 비교로 **클라이언트에서만** 검사한다.
 - **인증 전에는 마커만 보인다.** `isAuthed()`(= `state.user != null`)가 거짓이면 `popupHtml`은 row 값을 하나도 쓰지 않고 안내 문구만 반환한다. 장소 이름이 드러나는 두 군데(마커 `title`, 호버 툴팁)는 `labelMarker()`가 비운다. 인증 상태가 바뀌면 `refreshMarkerLabels()`가 이미 그려진 마커를 갱신하고(마커를 다시 만들지 않아 열린 팝업이 유지됨), 열려 있던 팝업은 `renderActiveUserUI()`가 `popupHtml`로 다시 채운다. 장소 정보를 화면에 내보내는 UI(목록, 검색, 툴팁 등)를 새로 만들면 반드시 `isAuthed()`로 감싼다.
-- 이 잠금은 **화면 차원일 뿐 보안이 아니다.** `loadAll()`은 인증 전에도 `footprints` 전체를 읽어 오고(RLS가 select를 모두 허용), 해시는 소스 보기만으로 비밀번호가 드러나지 않게 할 뿐이고, 4자리 숫자는 1만 가지라 스크립트로 대입하면 곧 풀린다. 또 해시 방식으로 바꾸기 전의 git 이력(공개 저장소)에는 당시 비밀번호가 평문으로 남아 있다. 진짜 접근 제한이 필요하면 Supabase Auth + RLS로 서버에서 막아야 한다.
+- 이 잠금은 **화면 차원일 뿐 보안이 아니다.** `loadAll()`은 인증 전에도 `footprints` 전체를 읽어 오고(RLS가 select를 모두 허용), 해시는 소스 보기만으로 비밀번호가 드러나지 않게 할 뿐이고, 숫자 비밀번호는 스크립트로 대입하면 곧 풀린다. 또 해시 방식으로 바꾸기 전의 git 이력(공개 저장소)에는 당시 비밀번호가 평문으로 남아 있다. 진짜 접근 제한이 필요하면 Supabase Auth + RLS로 서버에서 막아야 한다.
 - 두 사용자 이름이 여러 곳에 하드코딩되어 있어서, 사용자를 추가·변경하려면 다음을 모두 고쳐야 한다:
   `index.html` 라디오, `USER_PIN_HASHES`, `DEFAULT_USER_MARKERS`, `renderActiveUserUI`(`body[data-user]`를 `ws`/`hm`으로 매핑), `renderUserBadge`(`user-hm` 클래스), `popupHtml`(`운석`이 아니면 모두 혜민 스타일), `style.css`의 `body[data-user="ws"|"hm"]` 테마, README의 `user_markers` 초기 INSERT.
 
